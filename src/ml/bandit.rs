@@ -1,8 +1,26 @@
 //! LinUCB contextual bandit over query-reformulation arms.
 //!
 //! Context: char-trigram TF → fixed random projection to `BANDIT_DIM`.
-//! Selection: argmax a [θ̂_a · x + α √(x · A_a⁻¹ · x)].
-//! Update: rank-1 Sherman-Morrison on A⁻¹, reward-weighted sum on b.
+/// Selection: argmax a [θ̂_a · x + α √(x · A_a⁻¹ · x)].
+/// Update: rank-1 Sherman-Morrison on A⁻¹, reward-weighted sum on b.
+///
+/// ## Why LinUCB (not UCB1 or ε-greedy)
+///
+/// LinUCB is *contextual*: it picks the arm based on the query, not just
+/// based on average past reward. So `"how do I configure X"` and
+/// `"configure X example"` see different arm picks even if both are
+/// phrased identically for past rewards.
+///
+/// With `BANDIT_ARMS = 6` arms and `BANDIT_DIM = 16`, the per-update cost is
+/// `O(arms × dim²)` ≈ 1500 floats of work. Suitable for hundreds of
+/// updates per second, which is more than we'll ever see.
+///
+/// ## Deterministic projection
+///
+/// The `PROJECTION` matrix uses an LCG-seeded Gaussian (Box-Muller) so it
+/// is reproducible across processes. This means the bandit's policy is
+/// stable: a fresh build with empty state makes the same choices as a
+/// Python build with the same seed.
 
 use once_cell::sync::Lazy;
 
@@ -76,7 +94,7 @@ pub fn query_to_context(query: &str) -> Vec<f64> {
 
 /// Stable 32-bit hash matching Python's `hash()` for ASCII trigrams only
 /// in the relevant subset. We avoid Python's randomised hash by using FNV-1a.
-/// This is *not* byte-identical to Python's hash — it's a stable surrogate that
+/// This is *not* byte-identical to Python's hash , it's a stable surrogate that
 /// produces evenly distributed bucketing. The bandit still learns; just from
 /// slightly different projections.
 fn stable_trigram_hash(tri: &[u8]) -> u64 {
@@ -105,7 +123,7 @@ pub fn sherman_morrison_update(a_inv: &[Vec<f64>], x: &[f64]) -> Vec<Vec<f64>> {
 
 /// LinUCB selection. Returns `(arm_index, expanded_query)`.
 ///
-/// The bandit state is locked only long enough to read — UCB scoring is
+/// The bandit state is locked only long enough to read , UCB scoring is
 /// pure after the context vector is computed.
 pub fn bandit_select(query: &str) -> (usize, String) {
     let x = query_to_context(query);

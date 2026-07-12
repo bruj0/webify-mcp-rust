@@ -1,8 +1,19 @@
 //! Brave Search API client.
 //!
 //! Mirrors `_search_brave` in `webify.py`. Requires `BRAVE_SEARCH_API_KEY`.
-//! Returns empty `Vec` when the key is missing or the call fails — caller
-//! falls back to DDG.
+/// Returns empty `Vec` when the key is missing or the call fails, and the
+/// caller (`search_web`) falls back to DDG in that case.
+///
+/// ## Why Brave (with DDG fallback)
+///
+/// Brave has the cleanest JSON API among search providers and gives good
+/// results for technical queries. DDG is the fallback because it works
+/// without an API key, which matters for solo / hobbyist users who don't
+/// want to wire up credentials.
+///
+/// Brave's free tier rate-limits ~1 QPS; we don't batch. If you need
+/// higher throughput, batch at the orchestration layer (multiple distinct
+/// queries per second).
 
 use crate::config::brave_api_key;
 use crate::search::SearchHit;

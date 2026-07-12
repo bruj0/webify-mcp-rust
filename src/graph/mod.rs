@@ -1,10 +1,37 @@
 //! Structural graph of a fetched page.
 //!
-//! - `sections` — heading-hierarchy parser that produces `Section`s.
-//! - `nodes` — typed graph node/edge types matching Python's JSON output.
-//! - `confidence` — heuristic scorer (`_assess_confidence`).
-//! - `meta` — `<meta>` + `<title>` extraction + citation URL patterns.
-//! - `mod` — `build_graph` orchestrator + cache I/O.
+//! The graph is the heart of Webify: it's the in-memory representation of a
+//! page that the BM25 retriever ranks against queries. Every doc page gets
+//! one of these, cached on disk at `~/.cache/webify/<urlhash>.json`.
+//!
+//! ## Module layout
+//!
+//! * `sections`, heading-hierarchy parser. Walks the HTML and groups content
+//!   blocks (code, text, parameters, lists, tables) under their parent heading.
+//!   Produces a `Vec<Section>` for the next stage.
+//! * `nodes`, the typed `GraphNode` / `GraphEdge` data types that match the
+//!   Python JSON output byte-for-byte (so the cache files are interoperable).
+//! * `confidence`, heuristic scorer (`_assess_confidence` in Python). Returns
+//!   a `Confidence` with a 0-100 score plus the signals that drove it.
+//! * `meta`, `<meta>` / `<title>` extraction plus citation URL mining from
+//!   patterns like DOI / PubMed / arXiv.
+//! * `mod`, the orchestrator: `build_graph` runs the full pipeline (cache
+//!   check, fetch, extract, assemble, write).
+//!
+//! ## Call flow
+//!
+//! ```text
+//! build_graph(url)
+//!   1. URL hash
+//!   2. Cache check (TTL-aware, force_refresh=false)
+//!   3. fetch_page (http::fetch_page → extract_main_content)
+//!      OR fallback_fetch (fallback cascade)
+//!   4. select_main_content (upgrade to __NEXT_DATA__ / JSON-LD / Nuxt)
+//!   5. parse_into_sections (sections.rs)
+//!   6. assemble_graph (this file, builds nodes + edges)
+//!   7. assess_confidence
+//!   8. write_cache
+//! ```
 //!
 //! Mirrors `webify.py:580-1042`.
 
@@ -30,6 +57,16 @@ use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Top-level graph JSON, serialized with the same keys the Python code emits.
+///
+/// This is the on-disk format at `~/.cache/webify/<urlhash>.json`. Python and
+/// Rust both read and write this exact shape, so caches are interoperable.
+///
+/// # Fields at a glance
+///
+/// * `url` / `url_hash` are the URL and its first 16 hex chars of SHA-256.
+/// * `nodes` / `edges` are the typed graph (see [`nodes`] module).
+/// * `stats` is the aggregate view returned by `web_stats`.
+/// * `confidence` is the per-page quality score (see [`confidence`] module).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     /// Page URL.
@@ -79,6 +116,30 @@ pub struct GraphStats {
 /// readability extractor, optionally upgrades to embedded-data extraction
 /// (`__NEXT_DATA__` / JSON-LD / Nuxt), parses sections, constructs nodes and
 /// edges, scores confidence, and writes the result to disk.
+///
+/// # Arguments
+///
+/// * `url`, the absolute URL to graph. Must include scheme.
+/// * `force_refresh`, if true, ignore the cache and rebuild. Otherwise return
+///   the cached graph if younger than `CACHE_TTL_SECS` (24h by default).
+///
+/// # Returns
+///
+/// A `Graph` on success. The graph is also written to the cache on success.
+///
+/// # Errors
+///
+/// * `WebifyError::FetchExhausted`, returned when both `fetch_page` and the
+///   full `fallback_fetch` cascade fail. The caller (MCP tool) translates
+///   this into `fallback_needed` for the client.
+/// * `WebifyError::CacheRead` / `CacheWrite`, if the on-disk cache is
+///   unreadable or unwritable. Treated as a miss / ignored respectively by
+///   `try_read_cache` / `write_cache`.
+///
+/// # Cache file location
+///
+/// `~/.cache/webify/<first 16 hex chars of SHA-256(url)>.json`. Configurable
+/// via the `WEBIFY_CACHE_DIR` env var (see `config.rs`).
 pub async fn build_graph(url: &str, force_refresh: bool) -> Result<Graph, WebifyError> {
     let url_hash = url_hash(url);
     let cache_path = graph_cache_path(&url_hash);
@@ -113,6 +174,18 @@ pub async fn build_graph(url: &str, force_refresh: bool) -> Result<Graph, Webify
     Ok(graph)
 }
 
+/// Returns the cached graph for `path` if it exists and is younger than
+/// `CACHE_TTL_SECS`. Returns `None` for any failure (missing file, parse
+/// error, age), letting the caller fall through to a rebuild.
+///
+/// # Edge cases
+///
+/// * **Cache older than TTL**: returns `None`. The caller rebuilds.
+/// * **Cache with unparseable JSON**: returns `None`. The corrupt file is
+///   left in place; `write_cache` will overwrite on the next build.
+/// * **Cache missing the `fetched_at` field**: treated as unparseable,
+///   returns `None`. Shouldn't happen for caches we wrote ourselves; could
+///   happen if a Python build wrote them.
 fn try_read_cache(path: &std::path::Path) -> Option<Graph> {
     let data = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&data).ok()?;
@@ -124,8 +197,21 @@ fn try_read_cache(path: &std::path::Path) -> Option<Graph> {
     serde_json::from_value(value).ok()
 }
 
+/// Serialises `graph` to `path` as pretty-printed JSON.
+///
+/// Errors are surfaced as `WebifyError::CacheWrite` with the path and OS error
+/// attached. Pretty-printing is intentional: the cache file is also the
+/// debugging artefact when something goes wrong with a graph, and 2-space
+/// indented JSON is much easier to read than compact JSON.
+///
+/// # Edge cases
+///
+/// * **Parent directory missing**: created via `create_dir_all`. Failure to
+///   create the directory is silently ignored (`let _ = ...`) because the
+///   directory is almost always already there (created at startup by
+///   `config::cache_dir`).
 fn write_cache(path: &std::path::Path, graph: &Graph) -> Result<(), WebifyError> {
-    // Ensure the cache dir exists (defensive — `cache_dir` already creates it).
+    // Ensure the cache dir exists (defensive , `cache_dir` already creates it).
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -138,6 +224,35 @@ fn write_cache(path: &std::path::Path, graph: &Graph) -> Result<(), WebifyError>
 
 /// Picks the best main-content string. Mirrors the embedded-data upgrade
 /// cascade in `webify.py` (lines 905-942).
+///
+/// If `extract_main_content` returned a thin body (few headings, short text),
+/// this function tries the embedded-data sources in priority order:
+/// `__NEXT_DATA__` → JSON-LD → Nuxt. The first one that produces a longer
+/// or more-structured body wins.
+///
+/// # Arguments
+///
+/// * `url`, the URL being graphed. Used for the final fallback fetch attempt.
+/// * `html`, the raw HTML (with scripts intact, so the embedded extractors
+///   can find their `<script>` tags).
+/// * `extraction_method`, in/out. Updated to `"next_data"`, `"json_ld"`, or
+///   `"nuxt_data"` if an embedded source wins. Stays as `"readability"` or
+///   `"cache_proxy"` otherwise.
+/// * `fetch_failed`, true if the primary fetch returned an error and we're
+///   working off a fallback-fetched body. Skips the final fallback fetch
+///   to avoid recursion.
+///
+/// # Returns
+///
+/// The chosen main-content string (HTML). Always returns at least what
+/// `extract_main_content` produced.
+///
+/// # Upgrade heuristic
+///
+/// Each embedded source produces a candidate HTML. The candidate wins if it
+/// has more headings than the current best, OR at least 50% more visible
+/// text. The 50% threshold prevents upgrades to barely-better candidates
+/// (e.g. a JSON-LD `description` that adds one sentence).
 async fn select_main_content(
     url: &str,
     html: &str,
@@ -210,6 +325,21 @@ async fn select_main_content(
     main_content
 }
 
+/// Counts `<h1>` through `<h6>` openings in `html`.
+///
+/// Cheap proxy for "structural quality" of an HTML body. Used by
+/// `select_main_content` to decide whether the readability path produced a
+/// usable main content, in which case the embedded-data upgrade cascade
+/// runs.
+///
+/// # Edge cases
+///
+/// * **Self-closing headings** (`<h2 />`): not actually valid HTML5, but the
+///   regex matches them anyway because the `[^>]*>` allows trailing space
+///   + slash. Over-counts by 1 at worst; harmless.
+/// * **Headings inside `<pre>` blocks**: counted. Real-world docs rarely
+///   have literal `<h1>` strings inside code, and the downstream comparison
+///   only uses this as a tiebreaker.
 fn count_headings(html: &str) -> usize {
     Regex::new(r"(?i)<h[1-6][^>]*>")
         .unwrap()
@@ -217,10 +347,34 @@ fn count_headings(html: &str) -> usize {
         .count()
 }
 
+/// Counts the visible-text characters in `html` (ignores tags).
+///
+/// Cheap proxy for "body length". Approximate, but used as a tiebreaker, not
+/// as a precise measurement.
 fn strip_tags_len(html: &str) -> usize {
     Regex::new(r"<[^>]+>").unwrap().replace_all(html, "").len()
 }
 
+/// Builds the `Graph` from extracted main content. The bulk of the work:
+/// parses sections, creates nodes (one per heading + one per content block),
+/// creates edges (parent → contains, heading → describes/has_example/etc.,
+/// sibling → sibling, link → see_also), computes stats, and assembles the
+/// final struct.
+///
+/// # Arguments
+///
+/// * `url`, source URL (used for citation URL extraction).
+/// * `url_hash`, precomputed cache key (used for node IDs).
+/// * `raw_html`, the unprocessed HTML. Used by `extract_meta`, `assess_confidence`,
+///   and `extract_citation_urls` so they can inspect `<head>` and citation patterns.
+/// * `main_content`, the chosen body (post-readability / post-embedded-upgrade).
+/// * `extraction_method`, the source of `main_content` (stored on the Graph
+///   for debugging).
+///
+/// # Returns
+///
+/// A fully-populated `Graph` ready to be returned to the caller and written
+/// to disk.
 fn assemble_graph(
     url: &str,
     url_hash: &str,

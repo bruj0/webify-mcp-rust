@@ -5,6 +5,23 @@
 //! most-recent section.
 //!
 //! Mirrors `parse_into_sections` + `_parse_content_block` in `webify.py`.
+///
+/// ## How it works
+///
+/// 1. Walk the parsed HTML once with `html5ever`.
+/// 2. Every `<h1>`..`<h6>` pushes or pops the breadcrumb stack to maintain
+///    a heading hierarchy (h2 nested under h1, h3 under h2, etc).
+/// 3. Content blocks (`<pre>`, `<table>`, `<ul>`/`<ol>`, `<dl>`, plain text
+///    paragraphs) are attached to the most-recent heading as
+///    `ContentBlock`s.
+/// 4. Anchor links within sections (`<a href="#...">`) are collected for
+///    `see_also` edge construction downstream.
+///
+/// ## Anchor ID semantics
+///
+/// Each section gets an ID of the form `{url_hash}_s{counter:04}`. The
+/// counter is per-page, so two different pages can have section IDs that
+/// begin the same; the `url_hash` prefix disambiguates.
 
 use crate::entities::decode_entities;
 use regex::Regex;
@@ -224,7 +241,7 @@ fn strip_tags(s: &str) -> String {
 fn parse_content_block(html: &str, section: &mut Section, code_blocks: &[(String, String)]) {
     let mut html = html.to_string();
 
-    // 1. Code placeholders: substitute back to placeholder text then drop — the
+    // 1. Code placeholders: substitute back to placeholder text then drop , the
     //    actual code text was already captured and emitted below.
     for (idx, (_lang, code_text)) in code_blocks.iter().enumerate() {
         let placeholder = format!("__CODE_{idx}__");
@@ -329,7 +346,7 @@ fn parse_content_block(html: &str, section: &mut Section, code_blocks: &[(String
         });
     }
 
-    // 6. Prose text — kept if it adds meaningful new content beyond what we already have.
+    // 6. Prose text , kept if it adds meaningful new content beyond what we already have.
     let text = decode_entities(&strip_tags(&html));
     let whitespace_re = Regex::new(r"\s+").unwrap();
     let text = whitespace_re.replace_all(text.trim(), " ").into_owned();

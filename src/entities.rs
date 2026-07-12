@@ -1,7 +1,21 @@
 //! HTML entity decoding, token estimation, keyword extraction, and hash helpers.
 //!
-//! All functions are pure — no I/O, no global state. Verbatim port of the Python
-//! utilities in `webify.py:64-94`.
+//! All functions are pure; no I/O, no global state. Verbatim port of the
+//! Python utilities in `webify.py:64-94`.
+///
+/// ## Why pure
+///
+/// These are called from every page fetch and every BM25 retrieval. They
+/// show up in profiles, and we cannot afford to pay for locks or context
+/// switches here. Pure functions are also trivially testable, and most
+/// have unit tests that exercise specific edge cases (Unicode tokens,
+/// camelCase splitting, etc.).
+///
+/// ## Use `regex::Regex` caching
+///
+/// Where a function uses a regex internally, we cache it via `Lazy` or
+/// `OnceLock` rather than recompiling on every call. `regex::Regex::new`
+/// is not free.
 
 use html_escape::decode_html_entities;
 use md5::{Digest, Md5};

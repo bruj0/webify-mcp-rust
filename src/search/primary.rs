@@ -3,6 +3,27 @@
 //! Mirrors `_PRIMARY_SOURCE_PATTERNS` from `webify.py`. The function is exposed
 //! for callers that want to scan arbitrary URLs (vs the HTML-mining version
 //! that lives in `graph::meta`).
+//!
+//! ## What's a primary source?
+//!
+//! For a research query, a primary source is the paper / journal article /
+/// institutional research page being cited. Secondary sources (news
+/// articles, blog posts, Wikipedia) reference the primary source; we want
+/// to chase those citations and surface them in our synthesis.
+///
+/// ## Pattern list
+///
+/// The `PRIMARY_SOURCE_PATTERNS` regex covers:
+/// * `doi.org/10.*`, any DOI.
+/// * `pubmed.ncbi.nlm.nih.gov/<digits>`, PubMed articles.
+/// * `arxiv.org/abs/<digits>`, arXiv preprints.
+/// * `biorxiv.org/content/*`, bioRxiv preprints.
+/// * `*.edu/research/*` and `*.edu/<topic>/<page>` for major research
+///   universities (Harvard, Stanford, MIT, Oxford, Cambridge).
+///
+/// False positives are rare because all of these patterns are specific to
+/// citation-shaped URLs. The cost of a false positive is low: we just
+/// return a slightly irrelevant URL in the citation list.
 
 use once_cell::sync::Lazy;
 use regex::Regex;

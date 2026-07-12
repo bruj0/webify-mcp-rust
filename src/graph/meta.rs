@@ -1,6 +1,17 @@
 //! `<meta>` + `<title>` extraction and citation URL mining.
 //!
 //! Mirrors `_extract_meta` and `_extract_citation_urls` in `webify.py`.
+//!
+//! Two functions:
+//!
+//! * `extract_meta`, returns a `HashMap<String, String>` of recognised
+//!   metadata keys. Only stores keys that are actually useful for retrieval
+//!   (description, og:title, og:description, twitter:description, title). The
+//!   full set of `<meta>` tags would just bloat the cached graph JSON.
+//! * `extract_citation_urls`, mines the page for primary-source citations
+//!   (DOIs, PubMed links, arXiv, .edu/research/...) and returns up to 5 unique
+//!   same-host-excluded URLs. Used to enrich the graph with citations that
+//! the BM25 retriever can surface via the `see_also` edge type.
 
 use crate::entities::decode_entities;
 use once_cell::sync::Lazy;

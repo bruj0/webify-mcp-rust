@@ -1,9 +1,8 @@
 //! Synthesis: query classification, aspect decomposition, and Haiku synthesis.
 //!
 //! Mirrors `_query_complexity`, `_decompose_aspects`, and `_synthesize` from
-//! `webify.py`. The class is `MINIMAX` *not* used here — this module is invoked
-//! only from the orchestration layer, which lives outside this crate's
-//! responsibility.
+//! `webify.py`. This module is invoked only from the orchestration layer
+//! (`orchestrate::web_find`), which lives one level up.
 
 use crate::config::anthropic_api_key;
 
@@ -47,10 +46,10 @@ pub async fn synthesize(query: &str, fragments: &str, sources: &[Source]) -> Str
         .join("\n");
 
     let depth_instruction = if complexity >= 2 {
-        "- This is a multi-dimensional question — cover EVERY aspect asked about in depth\n\
+        "- This is a multi-dimensional question , cover EVERY aspect asked about in depth\n\
          - For comparisons: address each item across each dimension explicitly with specifics\n\
          - Prefer concrete data (numbers, benchmarks, versions) over vague summaries\n\
-         - Be thorough — aim for a complete reference answer, not a brief summary\n\
+         - Be thorough , aim for a complete reference answer, not a brief summary\n\
          - Include implementation details, edge cases, and practical recommendations\n"
     } else {
         ""

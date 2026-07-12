@@ -1,7 +1,30 @@
 //! Crate-wide error type.
 //!
-//! Built with `thiserror` for ergonomic `Display`/`From` impls. The library
+//! Built with `thiserror` for ergonomic `Display` / `From` impls. The library
 //! never panics; callers convert to `anyhow::Error` at the boundary.
+///
+/// ## Variants
+///
+/// * `HttpStatus { status, url }`, returned when the upstream returned a
+///   non-success HTTP status. Carries the status code and URL for context.
+/// * `Fetch { url, source }`, returned for any network/transport failure
+///   (DNS, TCP, TLS, request build, body read). Wraps the
+///   `reqwest::Error`.
+/// * `FetchExhausted { url }`, returned when both the primary
+///   `fetch_page` and the full `fallback_fetch` cascade failed. The MCP
+///   tool translates this into `fallback_needed` for the client.
+/// * `CacheRead { path, source }` and `CacheWrite { path, source }`,
+///   returned for any I/O failure talking to the on-disk cache at
+///   `~/.cache/webify/<hash>.json`.
+/// * `Json(_)`, returned for any JSON parse/serialise error from
+///   `serde_json`.
+///
+/// ## Error vs `anyhow`
+///
+/// The library uses `WebifyError` (typed, thiserror) so callers can match
+/// on specific failure modes. The MCP and CLI binaries convert these to
+/// `anyhow::Error` at the binary boundary, where the structure doesn't
+/// matter anymore (we just print and exit).
 
 use std::path::PathBuf;
 use thiserror::Error;

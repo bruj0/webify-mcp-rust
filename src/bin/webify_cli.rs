@@ -1,4 +1,4 @@
-//! `webify` CLI — command-line front-end for the Webify library.
+//! `webify` CLI , command-line front-end for the Webify library.
 //!
 //! Mirrors the Python CLI in `webify.py`:
 //!     webify build <url>           # Build graph
@@ -133,7 +133,7 @@ async fn cmd_find(query: &str, synthesize: bool) -> Result<()> {
     println!("Sources: {}", result.sources.len());
     for s in &result.sources {
         println!(
-            "  [{}] {} ({} tok) — {}",
+            "  [{}] {} ({} tok) , {}",
             s.confidence,
             truncate(&s.title, 60),
             s.tokens,

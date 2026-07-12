@@ -1,12 +1,25 @@
 //! Heuristic confidence scorer.
 //!
-//! Mirrors `_assess_confidence` in `webify.py`. Detects:
-//!   - node count and average content length
-//!   - heading / code / list / text presence
-//!   - boilerplate patterns
-//!   - nav-shell inflation (many short heading nodes)
-//!   - thin-content at scale (JS app shells)
-//!   - SPA shell with minimal server HTML
+//! Mirrors `_assess_confidence` in `webify.py`. Returns a 0-100 score plus a
+//! `level` (one of `"high"`, `"medium"`, `"low"`, `"none"`) and the signals
+//! that drove the score, used by the MCP tool to decide whether to return
+//! the graph or signal `low_confidence` to the caller.
+//!
+//! Signals detected:
+//!
+//! * **Node count and average content length** (required to be above
+//!   `MIN_NODES_FOR_CONFIDENCE` and `MIN_AVG_CONTENT_LEN` for high
+//!   confidence).
+//! * **Heading / code / list / text presence** (all weighted, code blocks
+//!   most heavily because they signal runnable documentation).
+//! * **Boilerplate keywords** (`"cookie"`, `"privacy"`, `"sign in"`, …)
+//!   that hint at a chrome-heavy or marketing-style page.
+/// * **Nav-shell inflation** (many short heading nodes, weight=0.6+,
+///   average content length below floor). Treated as a sign of a JS SPA
+///   shell where readability saw the nav but not the content.
+/// * **Thin-content at scale** (JS app shells): large `avg_content_len`
+///   but very few nodes.
+/// * **SPA shell with minimal server HTML** (zero nodes).
 
 use crate::config::{MAX_BOILERPLATE_RATIO, MIN_AVG_CONTENT_LEN, MIN_NODES_FOR_CONFIDENCE};
 use regex::Regex;

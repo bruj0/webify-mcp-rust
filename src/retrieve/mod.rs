@@ -1,10 +1,38 @@
 //! BM25 + subtree-anchored retrieval.
 //!
-//! - `bm25` — term IDF, scoring, and the nav-node filter.
-//! - `subtree` — directional traversal from top-scoring heading anchors.
-//! - `mod` — high-level `retrieve` and `smart_lookup`.
+//! Three submodules:
 //!
-//! Mirrors `retrieve` + `smart_lookup` in `webify.py`.
+//! * `bm25`, per-arm IDF, BM25 scoring (k1=1.5, b=0.75), and the nav-node
+//!   filter that suppresses pure-navigation nodes (the "Getting started",
+//!   "Next steps" siblings that BM25 would otherwise over-rank because every
+//!   page links to them).
+//! * `subtree`, BFS from the top-scoring heading anchor. We only fan out
+//!   "downward" (heading → children), not "sideways" (sibling → sibling), so
+//!   the retrieved subtree stays directional. This is the key to returning
+//!   ~150 tokens instead of the whole 5k page.
+/// * `mod`, the high-level `retrieve` and `smart_lookup` entry points that
+///   the MCP tool calls.
+///
+/// ## Call flow
+///
+/// ```text
+/// web_lookup(url, query)
+///   -> retrieve(url, query, 3)
+///        -> build_graph(url, false)   (cached)
+///        -> bm25_score(query, nodes)   (rank all nodes)
+///        -> filter nav nodes
+///        -> top-scoring heading anchor + collect_subtree
+///        -> Vec<RetrievedNode>
+///   -> markdown formatting + JSON response
+/// ```
+///
+/// ## Why BM25 + subtree (not just BM25)
+///
+/// BM25 alone would return scattered nodes (a code snippet here, a paragraph
+/// there) that don't read coherently. Anchoring on the top-scoring heading
+/// and collecting its descendants gives the caller a coherent sub-tree.
+///
+/// Mirrors `retrieve` + `smart_lookup` in `webify.py`.
 
 pub mod bm25;
 pub mod subtree;
@@ -121,7 +149,7 @@ pub async fn smart_lookup(url: &str, query: &str, max_results: usize) -> Result<
         return Ok(serde_json::json!({
             "status": "low_confidence",
             "content": format!(
-                "No relevant content found for '{query}' — graph has {} nodes but none matched.",
+                "No relevant content found for '{query}' , graph has {} nodes but none matched.",
                 graph.stats.total_nodes
             ),
             "confidence": graph.confidence,
@@ -173,7 +201,7 @@ pub async fn smart_lookup(url: &str, query: &str, max_results: usize) -> Result<
     let fallback_reason = if status == "success" {
         ""
     } else {
-        "medium confidence — results may be incomplete"
+        "medium confidence , results may be incomplete"
     };
 
     Ok(serde_json::json!({

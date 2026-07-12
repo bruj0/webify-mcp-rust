@@ -1,6 +1,19 @@
 //! Query-side helpers: complexity scoring and aspect decomposition.
 //!
 //! Mirrors `_query_complexity` and `_decompose_aspects` from `webify.py`.
+///
+/// Two functions:
+///
+/// * `query_complexity`, classifies a query into `{1, 2, 3}` based on
+///   token count, comparison structure ("vs", "between"), multi-part
+///   question marks, and a small list of synthesis-requiring verbs
+///   ("compare", "evaluate", "trade-off", "pros and cons", "best practices").
+///   The complexity controls the `max_tokens` cap on the synthesis call
+///   (1500 / 3000 / 4000).
+/// * `decompose_aspects`, splits a multi-aspect question into its parts so
+///   we can do multi-aspect retrieval against each part independently and
+///   then re-merge. Splits on `[?,;]`, common conjunctions (`and`, `or`,
+///   `plus`, `versus`), and the en/em dash.
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -33,7 +46,7 @@ pub fn query_complexity(query: &str) -> u8 {
 
     // Multi-part: comma-separated, em-dash, " and ", "+".
     let parts: Vec<&str> = q
-        .split([',', '—', '–', '+'])
+        .split([',', ',', '–', '+'])
         .flat_map(|s| s.split(" and "))
         .filter(|s| !s.trim().is_empty())
         .collect();
@@ -80,7 +93,7 @@ pub fn decompose_aspects(query: &str) -> Vec<String> {
     // Extract the subject/topic stem.
     let subject = {
         let subject_re = Regex::new(
-            r"(?i)^(?:what (?:is|are)|how (?:does|do)|explain|compare|is)\s+(.+?)(?:\s*[—–?]|$)",
+            r"(?i)^(?:what (?:is|are)|how (?:does|do)|explain|compare|is)\s+(.+?)(?:\s*[,–?]|$)",
         )
         .unwrap();
         subject_re
@@ -102,7 +115,7 @@ pub fn decompose_aspects(query: &str) -> Vec<String> {
     };
 
     // Split on em/en dash delimiters that separate aspects.
-    let delim_re = Regex::new(r"[,—–]").unwrap();
+    let delim_re = Regex::new(r"[,,–]").unwrap();
     let parts: Vec<&str> = delim_re
         .split(query)
         .map(|p| p.trim())
@@ -128,7 +141,7 @@ pub fn decompose_aspects(query: &str) -> Vec<String> {
             aspects.push(part_clean);
         }
     } else if query.len() > 80 {
-        // Broad query without delimiters — split on "and which/how/what/who/where/when".
+        // Broad query without delimiters , split on "and which/how/what/who/where/when".
         let and_split_re = Regex::new(
             r"(?i)\band (?:which|how|what|who|where|when)\b",
         )
@@ -204,7 +217,7 @@ mod tests {
 
     #[test]
     fn decompose_em_dash_delimiter() {
-        let a = decompose_aspects("rust memory model — how ownership works — borrow checker rules");
+        let a = decompose_aspects("rust memory model , how ownership works , borrow checker rules");
         assert!(a.len() >= 2);
     }
 

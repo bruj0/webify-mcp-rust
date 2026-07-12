@@ -120,10 +120,50 @@ struct FetchParams {
     collect_citations: bool,
 }
 
-/// Run a multi-source search-and-merge.
+/// Runs the full multi-source web research pipeline. The primary entry point
+/// for `web_find`.
 ///
-/// * `query` — user's question.
-/// * `opts` — see [`WebFindOptions`].
+/// # Arguments
+///
+/// * `query`, the user's natural-language question.
+/// * `opts`, overrides for the auto-scaled complexity-driven defaults
+///   (`num_sources`, `max_results_per_source`, `synthesize`).
+///
+/// # Returns
+///
+/// A `WebFindResult` whose `status` is one of:
+/// * `"success"`, the synthesis succeeded (or no synthesis was requested and
+///   fragments were merged).
+/// * `"partial"`, some sources returned but the synthesis step failed;
+///   `content` is the merged raw fragments.
+/// * `"no_results"`, the web searches returned nothing; `content` is a
+///   short failure notice and `tokens_used = 0`.
+///
+/// # Pipeline (8 steps)
+///
+/// 1. LinUCB picks an expanded-query reformulation. The bandit has 6 arms
+///    (baseline, evidence-seeking, mechanistic, …) and selects based on
+///    a query-context TF vector.
+/// 2. Search via Brave (if key set) or DDG fallback. `num_sources * 2` raw
+///    hits are requested; we'll re-rank and cap later.
+/// 3. Re-rank by per-domain affinity (Welford mean + UCB bonus). This boosts
+///    sources that have historically produced high-confidence graphs.
+/// 4. Build graphs in parallel via `tokio::spawn`. Each graph is read from
+///    disk cache if available; otherwise it's built.
+/// 5. Wave-2 citation chase: for each graph with primary-source URLs,
+///    build graphs for those too (bounded parallelism).
+/// 6. Multi-aspect retrieval per source. Decompose the query into aspects
+///    (or single-aspect for simple queries), retrieve each aspect, merge
+///    and dedupe.
+/// 7. Optional Haiku synthesis (only if `ANTHROPIC_API_KEY` is set).
+/// 8. Update bandit and domain models with the observed reward
+///    (confidence × token efficiency).
+///
+/// # Latency budget
+///
+/// In the worst case the wave-0 + wave-2 fetches are network-bound. The
+/// default timeouts (`graph_cache_path` and `fetch_page`) total ~16s +
+/// ~5s = 21s. Bandit + BM25 are sub-millisecond.
 pub async fn web_find(query: &str, opts: WebFindOptions) -> WebFindResult {
     let complexity = query_complexity(query);
 

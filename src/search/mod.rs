@@ -16,7 +16,7 @@ pub use primary::extract_citation_urls_from_search_results;
 pub struct SearchHit {
     /// Page URL.
     pub url: String,
-    /// Page title (DDG hits sometimes have empty titles — caller can dedupe).
+    /// Page title (DDG hits sometimes have empty titles; the caller can dedupe).
     pub title: String,
     /// Snippet/description when available (Brave only).
     pub snippet: String,

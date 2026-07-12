@@ -1,6 +1,21 @@
 //! DuckDuckGo Lite search client.
 //!
-//! Mirrors `_search_ddg` in `webify.py`. No API key needed; rate-limited.
+//! Mirrors `_search_ddg` in `webify.py`. No API key needed; rate-limited by
+/// DDG to ~1 QPS per IP. Used as the automatic fallback when
+/// `BRAVE_SEARCH_API_KEY` is not set.
+///
+/// ## Why DuckDuckGo Lite (not the main site)
+///
+/// `lite.duckduckgo.com` returns server-rendered HTML with a stable form
+/// that we can scrape via regex. The main site (`duckduckgo.com`) is a
+/// JavaScript SPA and would need a headless browser, which we explicitly
+/// avoid (see `PORT_PLAN.md` for the deferred-features list).
+///
+/// ## Filters
+///
+/// DDG hits include internal navigation links (`duckduckgo.com/html?q=...`,
+/// `duck.com/...`). We filter those out, plus hits with empty or very
+/// short titles, because they add noise to the result list.
 
 use crate::entities::decode_entities;
 use crate::search::SearchHit;

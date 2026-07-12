@@ -1,6 +1,25 @@
 //! BM25 scoring and nav-node filter.
 //!
 //! Mirrors `_is_nav_node`, `_build_idf`, and `_bm25_score` in `webify.py`.
+//!
+//! ## Why BM25 (not embeddings)
+//!
+//! BM25 is the right scoring function here because:
+//!
+//! 1. It runs in microseconds on a small in-memory corpus (a graph has
+//!    ~100-600 nodes, not millions of docs).
+//! 2. It handles "exact term in heading" as the strongest signal, which is
+//!    what doc retrieval wants ("how to configure X" → the heading "Config"
+///    wins, regardless of vector similarity).
+/// 3. No model download, no GPU, no API key. The whole `web_lookup` call
+///    completes in <5ms warm.
+///
+/// ## Hyperparameters
+///
+/// `k1=1.5` and `b=0.75` are the standard Okapi BM25 values. They give a
+/// good balance between term-frequency saturation (k1) and document-length
+/// normalization (b). Tuning these isn't worth the complexity for the
+/// corpus sizes we see.
 
 use once_cell::sync::Lazy;
 use regex::Regex;

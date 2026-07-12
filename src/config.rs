@@ -2,6 +2,32 @@
 //!
 //! Mirrors the constants at the top of `webify.py`. Values chosen to match the
 //! Python implementation exactly so caches and behavior stay interchangeable.
+///
+/// ## Constants and their meaning
+///
+/// * `MAX_PAGE_BYTES`, cap on a single fetched page (matches Python's
+///   `MAX_PAGE_BYTES = 3_000_000`).
+/// * `TARGET_CHUNK_TOKENS`, target chunk size in tokens (informational;
+///   not currently a hard gate on chunking).
+/// * `MIN_NODES_FOR_CONFIDENCE` / `MIN_AVG_CONTENT_LEN` /
+///   `MAX_BOILERPLATE_RATIO`, thresholds for `Confidence` scoring in
+///   `graph::confidence`.
+/// * `BANDIT_DIM`, `BANDIT_ALPHA`, `BANDIT_ARMS`, LinUCB hyperparameters.
+///   `BANDIT_ARMS` is a 6-element array of query-reformulation templates
+///   (baseline, evidence-seeking, mechanistic, analytical, contextual,
+///   practical). The bandit picks one per `web_find` call.
+/// * `CACHE_TTL_SECS`, 24h graph cache TTL. After this, the next
+///   `web_build` rebuilds.
+/// * `TRIGRAM_VOCAB`, hash-trigram vocabulary size for LinUCB query
+///   context projection.
+///
+/// ## Environment variables
+///
+/// * `WEBIFY_CACHE_DIR`, override the cache directory.
+/// * `ANTHROPIC_API_KEY`, enable Haiku synthesis.
+/// * `BRAVE_SEARCH_API_KEY`, enable Brave Search (falls back to DDG
+///   without).
+/// * `HTTP_PROXY` / `HTTPS_PROXY`, forwarded to `reqwest`.
 
 use std::path::{Path, PathBuf};
 
@@ -26,7 +52,7 @@ pub const BANDIT_DIM: usize = 16;
 /// LinUCB UCB exploration coefficient.
 pub const BANDIT_ALPHA: f64 = 1.0;
 
-/// LinUCB arm count — one per query reformulation template.
+/// LinUCB arm count , one per query reformulation template.
 pub const BANDIT_ARMS: [&str; 6] = [
     "{q}",                                  // baseline
     "{q} evidence research study",          // evidence-seeking
@@ -36,7 +62,7 @@ pub const BANDIT_ARMS: [&str; 6] = [
     "{q} guide tutorial examples",          // practical
 ];
 
-/// Cache TTL — graphs older than this are re-fetched.
+/// Cache TTL , graphs older than this are re-fetched.
 pub const CACHE_TTL_SECS: u64 = 86_400;
 
 /// Hash-trigram vocabulary size for LinUCB query context projection.

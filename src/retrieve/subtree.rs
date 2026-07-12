@@ -2,7 +2,25 @@
 //!
 //! Mirrors `_collect_subtree` and the parent→child adjacency build in
 //! `webify.py`. We follow only "contains" / "has_*" / "describes" edges so the
-//! traversal stays directional — sibling edges don't fan out.
+//! traversal stays directional; sibling edges don't fan out.
+//!
+//! ## Why a directional traversal?
+//!
+//! Pure BM25 returns scattered nodes: a code snippet here, a parameter
+//! description there, a paragraph somewhere else. They're each relevant to
+//! the query but don't read coherently.
+//!
+//! Anchoring on the top-scoring heading and collecting its descendants via
+//! the structural edges gives the caller a coherent sub-tree that
+//! represents *one* section of the page, with all its code, parameters,
+//! and tables. That's what makes a ~150-token response actually useful.
+//!
+//! ## Edge filter
+//!
+//! Sibling and see_also edges are ignored for the *traversal* but kept on
+//! the graph (they're useful for related-link suggestion at higher levels).
+//! Only structural edges (contains / has_example / has_parameter /
+//! has_table / has_list / describes) participate.
 
 use std::collections::{HashMap, HashSet};
 
@@ -135,7 +153,7 @@ mod tests {
 
     #[test]
     fn collect_subtree_dedupes_across_calls() {
-        // Two roots share a child via separate edges — collected once.
+        // Two roots share a child via separate edges , collected once.
         let edges = vec![edge("a", "c", "contains"), edge("b", "c", "contains")];
         let adj = Adjacency::from_edges(&edges);
         let mut visited = HashSet::new();

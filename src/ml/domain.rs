@@ -1,10 +1,24 @@
 //! Source-domain affinity via Welford online mean/M2.
 //!
 //! Exposes:
-//! - [`domain_of`] — registrable domain from a URL or host string.
-//! - [`update_domain_affinity`] — record an observed `quality ∈ [0,1]`.
-//! - [`domain_affinity_score`] — get re-ranking affinity with UCB bonus.
-//! - [`compute_reward`] — composite reward for bandit feedback.
+//! - [`domain_of`], registrable domain from a URL or host string.
+/// - [`update_domain_affinity`], record an observed `quality ∈ [0,1]`.
+/// - [`domain_affinity_score`], get re-ranking affinity with UCB bonus.
+/// - [`compute_reward`], composite reward for bandit feedback.
+///
+/// ## What this is for
+///
+/// When the bandit picks a query reformulation, we still need to order the
+/// search hits. Domains we've seen produce high-quality graphs in past
+/// sessions should rank above unknowns (Welford mean) but we shouldn't
+/// ignore unknowns entirely (UCB bonus).
+///
+/// ## Persistence
+///
+/// State is stored at `~/.cache/webify/ml_state.json` via
+/// [`crate::ml::save_state`]. Mutations are serialized through a process-
+/// wide Mutex, so concurrent `web_find` calls don't clobber each other's
+/// updates.
 
 use url::Url;
 

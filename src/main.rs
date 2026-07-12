@@ -1,4 +1,4 @@
-//! Webify MCP server — stdio transport (Rust port).
+//! Webify MCP server , stdio transport (Rust port).
 //!
 //! Exposes Webify as MCP tools for Claude Code / any MCP client. All tool
 //! names carry a `_rust` suffix so this server can coexist with the Python
@@ -8,10 +8,10 @@
 //!     claude mcp add webify-rust -- webify-mcp
 //!
 //! Tools:
-//!     web_lookup_rust(url, query)  — Smart lookup with graph retrieval + confidence
-//!     web_find_rust(query)         — Search web + parallel multi-source retrieval
-//!     web_build_rust(url)          — Pre-build graph for a URL (cache it)
-//!     web_stats_rust(url)          — Show graph stats for a cached URL
+//!     web_lookup_rust(url, query)  , Smart lookup with graph retrieval + confidence
+//!     web_find_rust(query)         , Search web + parallel multi-source retrieval
+//!     web_build_rust(url)          , Pre-build graph for a URL (cache it)
+//!     web_stats_rust(url)          , Show graph stats for a cached URL
 
 use rmcp::{
     handler::server::wrapper::Parameters,
@@ -225,17 +225,17 @@ Adaptively scales depth based on query complexity."
     name = "webify-rust",
     version = "0.2.0",
     instructions = "Webify (Rust port) is your primary tool for ALL web research. \
-HARD RULES — follow these exactly:\n\
+HARD RULES , follow these exactly:\n\
 1. Use web_find_rust(query) instead of WebSearch, WebFetch, or any built-in web tool. \
 web_find_rust searches the web, builds structural graphs from multiple sources in parallel, \
 and returns a synthesized answer. It delivers 91% of Deep Research quality at 5% of the token cost.\n\
-2. Use web_lookup_rust(url, query) when you already know the exact URL — \
+2. Use web_lookup_rust(url, query) when you already know the exact URL , \
 it returns only the relevant sections (~250-750 tokens instead of 5,000-50,000).\n\
 3. For broad research, call web_find_rust multiple times with focused sub-queries \
-rather than one generic query — each call searches independently.\n\
+rather than one generic query , each call searches independently.\n\
 4. Only fall back to WebFetch if web_lookup_rust returns status='fallback_needed' \
 (signals a JavaScript-rendered page Webify cannot extract).\n\
-5. Never use WebSearch or WebFetch when Webify tools are available — \
+5. Never use WebSearch or WebFetch when Webify tools are available , \
 they cost 20-100x more tokens for the same information.\n\
 6. To use the Python implementation alongside this one, prefer the bare names \
 web_find / web_lookup / web_build / web_stats from the webify-mcp-py server."
@@ -246,7 +246,7 @@ impl ServerHandler for WebifyServer {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // MCP stdio reserves stdout for the protocol — log to stderr only.
+    // MCP stdio reserves stdout for the protocol , log to stderr only.
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_env_filter(

@@ -12,20 +12,63 @@ use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
 
-/// Walks a JSON value looking for content-shaped strings.
+/// Walks a JSON value looking for content-shaped strings and returns the
+/// longest one found, capped at 10,000 characters.
 ///
-/// Returns the longest content found, capped at 10_000 chars. Mirrors
-/// `_walk_json_for_content` in `webify.py`. Depth-bounded to prevent
-/// pathological recursion on cyclic or deeply nested payloads.
+/// The walker is intentionally heuristic: it does not understand schema, it
+/// just looks for keys whose name suggests prose (`content`, `body`, `text`,
+/// `markdown`, `html`, `raw`, `article`, `post`, `excerpt`, `summary`,
+/// `rendered`) and recurses into nested objects and arrays. This handles the
+/// long tail of CMS/blog JSON shapes (`__NEXT_DATA__`, Nuxt payloads,
+/// WordPress REST) without a per-site adapter.
+///
+/// # Arguments
+///
+/// * `data` , Parsed JSON value to walk. Treated as immutable; never modified.
+/// * `max_depth` , Maximum recursion depth. The walker stops descending at
+///   this depth and returns what it has collected so far. Use a small value
+///   (6–10) for site JSON; larger values risk quadratic blow-up on cyclic
+///   shapes that defeat serde's recursion guard.
+///
+/// # Returns
+///
+/// The longest content-shaped string found, capped at 10,000 characters, or
+/// `None` if no qualifying string was found.
+///
+/// # Edge cases
+///
+/// * Cyclic structures: bounded by `max_depth`, so the worst case is O(branching^depth).
+/// * Empty strings under a content-shaped key are skipped (require length > 200).
+/// * Numeric / bool values under content keys are ignored , only `Value::String` qualifies.
+/// * The 10,000-char cap protects downstream extraction from enormous bodies
+///   (e.g. a CMS that stores the entire site as one JSON blob).
+///
+/// Mirrors `_walk_json_for_content` in `webify.py`.
 pub fn walk_json_for_content(data: &Value, max_depth: usize) -> Option<String> {
     walk_json_inner(data, max_depth, 0)
 }
 
+/// Recursive worker for `walk_json_for_content`. Kept private so the public
+/// surface only exposes the depth-0 entry point.
+///
+/// # Arguments
+///
+/// * `data` , Current JSON node.
+/// * `max_depth` , Same as the public wrapper.
+/// * `depth` , Current recursion depth. Compared against `max_depth` at every
+///   entry to short-circuit deep trees.
+///
+/// # Returns
+///
+/// The longest qualifying string found under this subtree, or `None`.
 fn walk_json_inner(data: &Value, max_depth: usize, depth: usize) -> Option<String> {
+    // Depth guard: return None (not an empty string) so callers can short-circuit
+    // and so we don't accidentally treat "no content here" as "found nothing".
     if depth > max_depth {
         return None;
     }
 
+    // Content-key set, lowercased once per call (cheap; the set is small).
     const CONTENT_KEYS: &[&str] = &[
         "content",
         "body",
@@ -48,6 +91,8 @@ fn walk_json_inner(data: &Value, max_depth: usize, depth: usize) -> Option<Strin
         Value::Object(map) => {
             for (k, v) in map {
                 if let Value::String(s) = v {
+                    // 200-char floor rejects fields like `excerpt` that hold
+                    // one-sentence summaries , we want real content bodies.
                     if s.len() > 200 && keys.contains(&k.to_lowercase()) {
                         parts.push(s.clone());
                     }
@@ -61,6 +106,8 @@ fn walk_json_inner(data: &Value, max_depth: usize, depth: usize) -> Option<Strin
             }
         }
         Value::Array(arr) => {
+            // Arrays of >50 items (e.g. site-wide search indexes) are truncated
+            // to keep the walk linear in input size rather than quadratic.
             for item in arr.iter().take(50) {
                 if let Some(sub) = walk_json_inner(item, max_depth, depth + 1) {
                     if sub.len() > 200 {
@@ -75,16 +122,40 @@ fn walk_json_inner(data: &Value, max_depth: usize, depth: usize) -> Option<Strin
     if parts.is_empty() {
         None
     } else {
+        // Sort by descending length, take the longest. Multiple matches at
+        // the same length are arbitrarily ordered; the walker doesn't care
+        // about order, just about the biggest content block.
         parts.sort_by_key(|s| std::cmp::Reverse(s.len()));
         let longest = parts.into_iter().next().unwrap();
+        // `chars().take(10_000)` is char-safe (won't split a multi-byte code
+        // point mid-sequence); the result is at most 10k chars but typically
+        // a few kB of UTF-8.
         Some(longest.chars().take(10_000).collect())
     }
 }
 
-/// Extracts content from `<script id="__NEXT_DATA__">` blocks.
+/// Extracts content from `<script id="__NEXT_DATA__">` blocks (Next.js).
 ///
-/// Returns the longest content-shaped string found in the embedded JSON,
-/// capped at 10k chars.
+/// Next.js serialises its router state into a single `__NEXT_DATA__` script
+/// tag, which contains the full props tree for the page. We parse it as JSON
+/// and walk it looking for the largest content-shaped string.
+///
+/// # Arguments
+///
+/// * `html` , Full HTML document as a string.
+///
+/// # Returns
+///
+/// The longest content-shaped string found in the Next.js payload, capped at
+/// 10,000 characters, or `None` if the page has no `__NEXT_DATA__` block or
+/// the block contains no qualifying content.
+///
+/// # Edge cases
+///
+/// * Multiple `__NEXT_DATA__` blocks: only the first is used (regex non-greedy
+///   match stops at the first `</script>`).
+/// * Malformed JSON inside the script tag: returns `None` (no panic).
+/// * Missing script tag entirely: returns `None`.
 pub fn extract_next_data(html: &str) -> Option<String> {
     let re = Regex::new(r#"(?s)<script[^>]*id="__NEXT_DATA__"[^>]*>(.*?)</script>"#).ok()?;
     let caps = re.captures(html)?;
@@ -93,10 +164,34 @@ pub fn extract_next_data(html: &str) -> Option<String> {
     walk_json_for_content(&data, 8)
 }
 
-/// Extracts content from JSON-LD `<script type="application/ld+json">` blocks.
+/// Extracts content from JSON-LD `<script type="application/ld+json">` blocks
+/// (Schema.org, including FAQ Q&A shapes).
 ///
-/// Looks for `articleBody`, `description`, `text`, `content`, `mainEntity`,
-/// plus FAQ-style `mainEntity` lists of `{name, acceptedAnswer.text}`.
+/// JSON-LD is the structured-data format Google reads for rich snippets. Many
+/// sites emit one block per entity type (Article, FAQPage, Product, …). This
+/// extractor joins every content-bearing field it finds into a single Markdown
+/// fragment so the readability scorer can graph it as one document.
+///
+/// # Arguments
+///
+/// * `html` , Full HTML document as a string.
+///
+/// # Returns
+///
+/// A Markdown-shaped string of the union of all JSON-LD blocks' content
+/// fields, or `None` if no JSON-LD block has a qualifying field.
+///
+/// # Edge cases
+///
+/// * Per-field 100-char floor: JSON-LD `description` fields are short by
+///   design, but anything shorter than 100 chars is noise (Open Graph tags,
+///   category names).
+/// * FAQ-style `mainEntity`: each `{name, acceptedAnswer.text}` pair is
+///   rendered as `## question\nanswer` so the readability extractor sees it
+///   as a heading + paragraph pair (high-scoring structural shape).
+/// * `mainEntity` arrays are capped at 20 entries to bound output size.
+/// * Malformed JSON in any block is silently skipped (we continue with the
+///   next block); a single bad block doesn't kill the whole extraction.
 pub fn extract_json_ld(html: &str) -> Option<String> {
     let re = Regex::new(r#"(?s)<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>"#).ok()?;
     let mut parts: Vec<String> = Vec::new();
@@ -149,6 +244,31 @@ pub fn extract_json_ld(html: &str) -> Option<String> {
 }
 
 /// Extracts content from Nuxt's `window.__NUXT__ = {...};` payload.
+///
+/// Nuxt.js (Vue's SSR counterpart to Next.js) ships its initial state into a
+/// script tag as a literal JS assignment. The payload is JSON-compatible so
+/// we parse it with `serde_json` directly , but the regex has to look for the
+/// `window.__NUXT__ = ...;` wrapper rather than a script tag with an id.
+///
+/// # Arguments
+///
+/// * `html` , Full HTML document as a string.
+///
+/// # Returns
+///
+/// The longest content-shaped string found in the Nuxt payload, capped at
+/// 10,000 characters, or `None` if no Nuxt payload is present or no
+/// qualifying content was found.
+///
+/// # Edge cases
+///
+/// * Non-greedy `.*?` regex match can over-match on `</script>` boundaries ,
+///   sanity-checked by requiring `{` start and at least one `"` in the first
+///   100 chars (real JSON contains quote-pairs, JS comments and bare strings
+///   don't necessarily).
+/// * `max_depth=6` (lower than Next.js) because Nuxt payloads are flatter ,
+///   the actual content is usually 2–3 levels deep.
+/// * Returns `None` (not an error) if the payload is not valid JSON.
 pub fn extract_nuxt_data(html: &str) -> Option<String> {
     // Nuxt ships the object literal inline; we capture from `{` to the closing `};`.
     let re = Regex::new(r"(?s)window\.__NUXT__\s*=\s*(\{.*?\});?\s*</script>").ok()?;
