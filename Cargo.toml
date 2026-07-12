@@ -1,0 +1,69 @@
+[package]
+name = "webify-mcp"
+version = "0.1.0"
+edition = "2021"
+description = "Adaptive web research for AI coding agents — Rust port of webify-mcp"
+license = "MIT"
+repository = "https://github.com/bruj0/webify-mcp-rust"
+readme = "README.md"
+
+[lib]
+name = "webify"
+path = "src/lib.rs"
+
+[[bin]]
+name = "webify-mcp"
+path = "src/main.rs"
+
+[[bin]]
+name = "webify"
+path = "src/bin/webify_cli.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full"] }
+
+# MCP server SDK (official Rust SDK, latest 2.x line)
+rmcp = { version = "2", features = ["server", "transport-io", "macros", "schemars"] }
+rmcp-macros = "2"
+
+# HTTP client
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json"] }
+
+# HTML parsing (real DOM via html5ever + CSS selectors)
+scraper = "0.27"
+html5ever = "0.27"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+
+# CLI
+clap = { version = "4", features = ["derive"] }
+
+# Errors
+anyhow = "1"
+thiserror = "1"
+
+# Logging (stderr-only — stdout reserved for MCP stdio)
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Misc
+once_cell = "1"
+url = "2"
+html-escape = "0.2"
+regex = "1"
+sha2 = "0.10"
+md-5 = "0.10"
+percent-encoding = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
